@@ -1,0 +1,5 @@
+__pycache__/
+*.py[cod]
+.venv/
+# Audit exports can contain private repository metadata.
+local-audits/
