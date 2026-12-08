@@ -1,6 +1,11 @@
 """Validate GitHub REST repository snapshots and summarize maintenance work."""
 
+import argparse
 from collections.abc import Mapping
+import html
+import json
+from pathlib import Path
+import sys
 
 STAR_MILESTONES = (16, 128, 512, 4096)
 
@@ -58,3 +63,44 @@ def analyze(snapshot, owner=None):
         })
     repositories.sort(key=lambda repo: (-repo["stars"], repo["full_name"].casefold()))
     return {"repository_count": len(repositories), "repositories": repositories}
+
+
+def markdown(report):
+    """Render a local report; escape table and HTML metacharacters in names."""
+    lines = ["# Repository maintenance report", "",
+             "Star milestones are community-reported; this is not badge confirmation.",
+             "Private repository names may appear below. Review before sharing.", "",
+             "| Repository | Stars | Next milestone | Needed | Findings |",
+             "| --- | ---: | ---: | ---: | --- |"]
+    for repo in report["repositories"]:
+        name = html.escape(repo["full_name"]).replace("|", "&#124;")
+        name = name.replace("\n", " ").replace("\r", " ").replace("`", "&#96;")
+        status = repo["findings"] + (["fork"] if repo["fork"] else [])
+        status += ["private"] if repo["private"] else []
+        milestone = repo["next_star_milestone"]
+        needed = repo["stars_needed"]
+        lines.append(f"| {name} | {repo['stars']} | "
+                     f"{milestone if milestone is not None else '—'} | "
+                     f"{needed if needed is not None else '—'} | {', '.join(status) or '—'} |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("snapshot", help="JSON snapshot path, or - for stdin")
+    parser.add_argument("--owner", help="filter by case-insensitive repository owner")
+    parser.add_argument("--format", choices=("json", "markdown"), default="markdown")
+    args = parser.parse_args(argv)
+    try:
+        source = sys.stdin.read() if args.snapshot == "-" else Path(args.snapshot).read_text(encoding="utf-8")
+        report = analyze(json.loads(source), args.owner)
+    except (OSError, ValueError) as error:
+        print(f"repo-audit: {error}", file=sys.stderr)
+        return 2
+    print(json.dumps(report, indent=2, ensure_ascii=False)
+          if args.format == "json" else markdown(report), end="\n" if args.format == "json" else "")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
